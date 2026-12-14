@@ -127,38 +127,47 @@ export function RoutingMap({
       style: {
         version: 8,
         sources: {
-          "carto-dark": {
+          "esri-dark-base": {
             type: "raster",
             tiles: [
-              "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-              "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-              "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
+              "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
             ],
             tileSize: 256,
-            attribution: "&copy; OpenStreetMap &copy; CARTO",
+            attribution: "&copy; Esri, HERE, Garmin, OpenStreetMap contributors",
           },
-          "carto-light": {
+          "esri-dark-ref": {
             type: "raster",
             tiles: [
-              "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png",
-              "https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png",
-              "https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png",
+              "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
             ],
             tileSize: 256,
-            attribution: "&copy; OpenStreetMap &copy; CARTO",
+          },
+          "osm-light": {
+            type: "raster",
+            tiles: [
+              "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            ],
+            tileSize: 256,
+            attribution: "&copy; OpenStreetMap contributors",
           },
         },
         layers: [
           {
             id: "basemap-dark",
             type: "raster",
-            source: "carto-dark",
+            source: "esri-dark-base",
+            layout: { visibility: "visible" },
+          },
+          {
+            id: "basemap-dark-ref",
+            type: "raster",
+            source: "esri-dark-ref",
             layout: { visibility: "visible" },
           },
           {
             id: "basemap-light",
             type: "raster",
-            source: "carto-light",
+            source: "osm-light",
             layout: { visibility: "none" },
           },
         ],
@@ -341,11 +350,12 @@ export function RoutingMap({
     };
   }, []);
 
-  // Toggle dark/light Carto basemap smoothly without reloading data layers.
+  // Toggle dark/light basemap smoothly without reloading data layers.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoadedRef.current) return;
     map.setLayoutProperty("basemap-dark", "visibility", basemap === "dark" ? "visible" : "none");
+    map.setLayoutProperty("basemap-dark-ref", "visibility", basemap === "dark" ? "visible" : "none");
     map.setLayoutProperty("basemap-light", "visibility", basemap === "light" ? "visible" : "none");
   }, [basemap]);
 

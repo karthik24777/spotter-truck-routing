@@ -64,10 +64,12 @@ class RoutingApiTests(TestCase):
         times = [dep + timedelta(hours=h) for h in range(52)]
 
         def fake_series(points, window_start_utc, window_end_utc):
+            from routing.services.weather_client import _grid_key
+
             # Give route-1 high wind (48 mph -> No Travel with 35,000 lb load) and route-2 calm wind.
             mapping = {}
             for lat, lon in points:
-                key = (round(round(lat / 0.12) * 0.12, 4), round(round(lon / 0.12) * 0.12, 4))
+                key = _grid_key(lat, lon)
                 is_stormy = abs(lat - 41.2) < 0.15 and abs(lon - (-96.5)) < 0.15
                 mapping[key] = {
                     "times": times,
@@ -143,3 +145,27 @@ class RoutingApiTests(TestCase):
         self.assertEqual(routes[0]["name"], "via I-76, I-80")
         self.assertEqual(routes[1]["name"], "via I-70")
         self.assertEqual(routes[2]["name"], "via N-2")
+
+    @patch("routing.services.weather_client._fetch_met_norway_point")
+    @patch("routing.services.weather_client._fetch_open_meteo_batch")
+    def test_weather_client_falls_back_to_met_norway_on_429(self, mock_om, mock_met):
+        from routing.services.weather_client import _OpenMeteoRateLimited, fetch_weather_series_for_points
+
+        now = datetime.now(timezone.utc)
+        mock_om.side_effect = _OpenMeteoRateLimited("429")
+        mock_met.return_value = {
+            "times": [now, now + timedelta(hours=1)],
+            "wind_mph": [15.0, 20.0],
+            "gust_mph": [22.0, 28.0],
+            "rain_in_hr": [0.0, 0.0],
+            "snow_in_hr": [0.0, 0.0],
+            "temp_f": [45.0, 44.0],
+            "weather_code": [0, 0],
+        }
+        series = fetch_weather_series_for_points(
+            [(40.123, -101.456)],
+            window_start_utc=now,
+            window_end_utc=now + timedelta(hours=12),
+        )
+        self.assertEqual(len(series), 1)
+        mock_met.assert_called_once()

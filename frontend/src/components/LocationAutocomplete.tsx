@@ -22,7 +22,8 @@ export function LocationAutocomplete({
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  const skipNextFetchRef = useRef(false);
+  const skipNextFetchRef = useRef(true);
+  const isUserTypingRef = useRef(false);
 
   useEffect(() => {
     const handleOutside = (event: MouseEvent) => {
@@ -35,7 +36,7 @@ export function LocationAutocomplete({
   }, []);
 
   useEffect(() => {
-    if (skipNextFetchRef.current) {
+    if (skipNextFetchRef.current || !isUserTypingRef.current) {
       skipNextFetchRef.current = false;
       return;
     }
@@ -68,6 +69,7 @@ export function LocationAutocomplete({
 
   const handleSelect = (item: GeocodeResult) => {
     skipNextFetchRef.current = true;
+    isUserTypingRef.current = false;
     onChange(item.label, { lat: item.lat, lon: item.lon });
     setSuggestions([]);
     setIsOpen(false);
@@ -86,7 +88,10 @@ export function LocationAutocomplete({
         <input
           type="text"
           value={value}
-          onChange={(e) => onChange(e.target.value, undefined)}
+          onChange={(e) => {
+            isUserTypingRef.current = true;
+            onChange(e.target.value, undefined);
+          }}
           onFocus={() => {
             if (suggestions.length > 0) setIsOpen(true);
           }}

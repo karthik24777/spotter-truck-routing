@@ -12,9 +12,13 @@ import requests
 from django.core.cache import cache
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
-USER_AGENT = "SpotterWeatherTruckRouting/1.0"
-MAX_LOCATIONS_PER_BATCH = 50
+MET_NORWAY_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
+USER_AGENT = "SpotterWeatherTruckRouting/1.0 https://github.com/karthik24777/spotter-truck-routing"
+MAX_LOCATIONS_PER_BATCH = 35
+GRID_PRECISION_DEG = 0.30
 CM_TO_INCHES = 1.0 / 2.54
+MS_TO_MPH = 2.23693629
+MM_TO_INCHES = 1.0 / 25.4
 
 _SESSION = requests.Session()
 _SESSION.headers.update({"User-Agent": USER_AGENT})
@@ -22,6 +26,10 @@ _SESSION.headers.update({"User-Agent": USER_AGENT})
 
 class WeatherServiceError(Exception):
     """Raised when weather forecast data cannot be fetched or departure is out of range."""
+
+
+class _OpenMeteoRateLimited(Exception):
+    """Internal signal to fall back to MET Norway when Open-Meteo returns HTTP 429."""
 
 
 def _parse_hourly_times(time_strings: list[str]) -> list[datetime]:
@@ -61,9 +69,15 @@ def _fetch_open_meteo_batch(
     }
     resp: requests.Response | None = None
     last_exc: Exception | None = None
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             resp = _SESSION.get(OPEN_METEO_URL, params=params, timeout=20)
+            if resp.status_code == 429:
+                if attempt == 0:
+                    retry_after = min(1.5, float(resp.headers.get("Retry-After", "1.0") or 1.0))
+                    time.sleep(retry_after)
+                    continue
+                raise _OpenMeteoRateLimited("Open-Meteo returned 429 Too Many Requests")
             if resp.status_code == 400:
                 detail = ""
                 try:
@@ -75,12 +89,12 @@ def _fetch_open_meteo_batch(
                 )
             resp.raise_for_status()
             break
-        except WeatherServiceError:
+        except (WeatherServiceError, _OpenMeteoRateLimited):
             raise
         except requests.RequestException as exc:
             last_exc = exc
-            if attempt < 2:
-                time.sleep(0.25 * (attempt + 1))
+            if attempt == 0:
+                time.sleep(0.3)
                 continue
             raise last_exc
 
@@ -110,7 +124,72 @@ def _fetch_open_meteo_batch(
     return parsed
 
 
-def _grid_key(lat: float, lon: float, precision_deg: float = 0.12) -> tuple[float, float]:
+def _fetch_met_norway_point(coord: tuple[float, float]) -> dict[str, Any]:
+    """Fallback weather fetcher using MET Norway locationforecast/2.0 when Open-Meteo rate-limits."""
+    lat, lon = coord
+    resp = _SESSION.get(
+        MET_NORWAY_URL,
+        params={"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"},
+        timeout=15,
+    )
+    resp.raise_for_status()
+    timeseries = resp.json().get("properties", {}).get("timeseries", [])
+
+    times: list[datetime] = []
+    wind_mph: list[float] = []
+    gust_mph: list[float] = []
+    rain_in_hr: list[float] = []
+    snow_in_hr: list[float] = []
+    temp_f: list[float] = []
+    weather_code: list[int] = []
+
+    for entry in timeseries:
+        ts_str = entry.get("time")
+        if not ts_str:
+            continue
+        dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00")).astimezone(timezone.utc)
+        data = entry.get("data") or {}
+        instant = (data.get("instant") or {}).get("details") or {}
+
+        temp_c = float(instant.get("air_temperature", 10.0))
+        wind_ms = max(0.0, float(instant.get("wind_speed", 0.0)))
+        gust_ms = max(wind_ms, float(instant.get("wind_speed_of_gust", wind_ms * 1.25)))
+
+        next_1h = data.get("next_1_hours") or {}
+        next_6h = data.get("next_6_hours") or {}
+        if next_1h:
+            precip_mm = max(0.0, float((next_1h.get("details") or {}).get("precipitation_amount", 0.0)))
+            symbol = str((next_1h.get("summary") or {}).get("symbol_code", "")).lower()
+        elif next_6h:
+            precip_mm = max(0.0, float((next_6h.get("details") or {}).get("precipitation_amount", 0.0))) / 6.0
+            symbol = str((next_6h.get("summary") or {}).get("symbol_code", "")).lower()
+        else:
+            precip_mm = 0.0
+            symbol = ""
+
+        precip_in = precip_mm * MM_TO_INCHES
+        is_snow = ("snow" in symbol) or ("sleet" in symbol and temp_c <= 1.0) or (temp_c <= 0.0 and precip_in > 0.0)
+
+        times.append(dt)
+        wind_mph.append(round(wind_ms * MS_TO_MPH, 2))
+        gust_mph.append(round(gust_ms * MS_TO_MPH, 2))
+        rain_in_hr.append(0.0 if is_snow else round(precip_in, 3))
+        snow_in_hr.append(round(precip_in * 10.0, 3) if is_snow else 0.0)
+        temp_f.append(round(temp_c * 9.0 / 5.0 + 32.0, 1))
+        weather_code.append(0)
+
+    return {
+        "times": times,
+        "wind_mph": wind_mph,
+        "gust_mph": gust_mph,
+        "rain_in_hr": rain_in_hr,
+        "snow_in_hr": snow_in_hr,
+        "temp_f": temp_f,
+        "weather_code": weather_code,
+    }
+
+
+def _grid_key(lat: float, lon: float, precision_deg: float = GRID_PRECISION_DEG) -> tuple[float, float]:
     return (
         round(round(lat / precision_deg) * precision_deg, 4),
         round(round(lon / precision_deg) * precision_deg, 4),
@@ -155,15 +234,26 @@ def fetch_weather_series_for_points(
             missing[i : i + MAX_LOCATIONS_PER_BATCH]
             for i in range(0, len(missing), MAX_LOCATIONS_PER_BATCH)
         ]
+        fallback_keys: list[tuple[float, float]] = []
         try:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                batch_futures = [
-                    (batch, pool.submit(_fetch_open_meteo_batch, batch, start_date, end_date))
-                    for batch in batches
-                ]
-                for batch, fut in batch_futures:
-                    series_list = fut.result(timeout=35)
-                    for key, series in zip(batch, series_list):
+            for batch in batches:
+                try:
+                    series_list = _fetch_open_meteo_batch(batch, start_date, end_date)
+                except _OpenMeteoRateLimited:
+                    fallback_keys.extend(batch)
+                    continue
+                for key, series in zip(batch, series_list):
+                    results[key] = series
+                    cache_key = "wx:" + hashlib.sha256(
+                        f"{key[0]}:{key[1]}:{start_date}:{end_date}".encode()
+                    ).hexdigest()
+                    cache.set(cache_key, series, timeout=900)
+
+            if fallback_keys:
+                with ThreadPoolExecutor(max_workers=5) as pool:
+                    fut_map = [(key, pool.submit(_fetch_met_norway_point, key)) for key in fallback_keys]
+                    for key, fut in fut_map:
+                        series = fut.result(timeout=20)
                         results[key] = series
                         cache_key = "wx:" + hashlib.sha256(
                             f"{key[0]}:{key[1]}:{start_date}:{end_date}".encode()

@@ -9,7 +9,7 @@ from typing import Any
 from .risk_engine import evaluate_checkpoint_risk
 from .weather_client import sample_weather_at_time
 
-CORRIDOR_MAX_POINTS = 72
+CORRIDOR_MAX_POINTS = 34
 FORECAST_HOURS = 49  # Hours 0..48 inclusive
 
 
@@ -44,10 +44,10 @@ def _sample_corridor_points(routes: list[dict[str, Any]]) -> list[tuple[float, f
                 raw_points.append((lat + (perp_lat / norm) * offset_deg, lon + (perp_lon / norm) * offset_deg))
                 raw_points.append((lat - (perp_lat / norm) * offset_deg, lon - (perp_lon / norm) * offset_deg))
 
-    # Deduplicate onto ~0.16 deg (~11 mi) cells so Open-Meteo stays compact and fast.
+    # Deduplicate onto ~0.30 deg (~20 mi) cells matching weather grid snapping.
     deduped: list[tuple[float, float]] = []
     seen_cells: set[tuple[int, int]] = set()
-    cell_deg = 0.16
+    cell_deg = 0.30
     for lat, lon in raw_points:
         cell = (round(lat / cell_deg), round(lon / cell_deg))
         if cell in seen_cells:
