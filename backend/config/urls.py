@@ -13,5 +13,8 @@ urlpatterns = [
 # When frontend/dist exists (e.g. Docker/Render unified build), serve the React SPA.
 if (settings.BASE_DIR.parent / "frontend" / "dist" / "index.html").exists():
     urlpatterns += [
-        re_path(r"^(?!api/|admin/|static/).*$", TemplateView.as_view(template_name="index.html")),
+        re_path(
+            r"^(?!api/|admin/|static/|assets/).*$",
+            TemplateView.as_view(template_name="index.html"),
+        ),
     ]

@@ -86,12 +86,14 @@ USE_TZ = True
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
-# Serve built Vite assets when running as a single-container hosted deployment.
+# Serve built Vite assets (including /assets/* via WHITENOISE_ROOT) in hosted deployments.
 STATICFILES_DIRS = (
     [FRONTEND_DIST_DIR / "assets"]
     if (FRONTEND_DIST_DIR / "assets").exists()
     else []
 )
+if FRONTEND_DIST_DIR.exists():
+    WHITENOISE_ROOT = FRONTEND_DIST_DIR
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
